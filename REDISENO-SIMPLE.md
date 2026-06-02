@@ -247,9 +247,12 @@ quedan accesibles pero secundarias.
 
 - `npm run build` → `app.html` y `apps-script/Index.html` **idénticos**.
 - `npm test` (humo) → **OK** (arranca y navega en modo simple por defecto).
-- Verificación profunda de **ambos** modos (estructura + crawler ligero + regresión
-  del modo avanzado): **21/21 OK, 0 errores de runtime**. (Script de apoyo en el
-  proceso de desarrollo; reproducible con `jsdom`.)
+- `npm run audit` (`tools/audit.js`) → **46/46 OK, 0 errores de runtime**: ejercita
+  la **lógica del motor** (causales MP→estado, NU/C1 con pendientes automáticos,
+  matriz C6→C3 con reversión, ciclo abrir/cerrar, Envío→ST, anular con reversión,
+  pendientes/tareas/seguimientos, gestión, baja, conciliación, invariantes,
+  export/import) y un **click-crawler** que pulsa **todos** los botones de cada
+  vista en **ambos** modos (≈1.400 clics) sin un solo error.
 
 ## 7. Notas, supuestos y recomendaciones (sin ejecutar)
 

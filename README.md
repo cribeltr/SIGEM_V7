@@ -5,6 +5,12 @@ mantenimiento preventivo (MP), eventos correctivos, pendientes y estado
 operativo de equipos biomédicos. La lógica de negocio está desacoplada de la
 interfaz y el almacenamiento es opcional en un **Google Sheet** (vía Apps Script).
 
+> **Dos modos de interfaz (misma lógica y datos):** la app arranca en **Modo
+> Simple** (interfaz nueva orientada a las tareas del día: barra *Hoy · Equipos ·
+> Pendientes · Reportes*). El **Modo Avanzado** original sigue disponible en
+> *Más → Cambiar a vista avanzada*. Detalle del rediseño, inventario y mapeo 1:1
+> en [`REDISENO-SIMPLE.md`](REDISENO-SIMPLE.md).
+
 ```
 SIGEM_V1/
 ├── src/                     FUENTE · núcleo lógico (sin DOM)

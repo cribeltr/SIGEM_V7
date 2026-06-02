@@ -61,6 +61,15 @@
   const SESION = new Date().toISOString().slice(0, 19).replace('T', ' ');   // id de sesión (para medir uso/tiempos)
   const ESTADO_CLS = { operativo: 'op', no_operativo: 'noop', en_servicio_tecnico: 'st', baja: 'baja', desconocido: 'desc' };
 
+  // --------------------------- modo de interfaz (simple ⇄ avanzada) ---------
+  // 'simple'   = interfaz nueva, orientada a las tareas del día (por defecto).
+  // 'avanzada' = la consola densa original, INTACTA y accesible para comparar.
+  // Sólo cambia la PRESENTACIÓN: ambos modos usan el mismo motor HHHA, los
+  // mismos formularios y los mismos datos (cobertura 1:1, sin tocar la lógica).
+  let UIMODE = 'simple';
+  try { const m = localStorage.getItem('sigem_ui_mode'); if (m === 'avanzada' || m === 'simple') UIMODE = m; } catch (e) {}
+  function setUIMode(m) { try { localStorage.setItem('sigem_ui_mode', m); } catch (e) {} location.reload(); }
+
   function estadoPill(estado) {
     return h('span', { class: 'pill ' + (ESTADO_CLS[estado] || 'desc') }, h('span', { class: 'dot' }), ESTADO_LABEL[estado] || estado);
   }
@@ -153,11 +162,14 @@
     const v = m[0] || 'inicio';
     // Cualquier vista registrada es navegable por hash, esté o no en el menú
     // (p. ej. equipo, ciclos, asignaciones, configuración).
-    if (VIEWS[v]) { view = v; params = m[1] ? { inv: decodeURIComponent(m[1]) } : {}; }
+    if (VIEWS[v] || SVIEWS[v]) { view = v; params = m[1] ? { inv: decodeURIComponent(m[1]) } : {}; }
   }
 
   // ============================ VIEWS =======================================
   const VIEWS = {};
+  // Vistas del MODO SIMPLE (se rellenan más abajo). Reutilizan el motor y los
+  // mismos formularios que el modo avanzado; sólo cambian la presentación.
+  const SVIEWS = {};
 
   // ---- INICIO: cola de trabajo --------------------------------------------
   // Panel denso de control (alertas + Mi día + MP + caídos). Ya NO es la pantalla
@@ -2452,6 +2464,267 @@
     document.body.appendChild(inp); inp.click(); setTimeout(() => inp.remove(), 1000);
   }
 
+  // ====================== MODO SIMPLE · vistas =============================
+  // Capa de presentación nueva, orientada a las tareas del día. NO duplica
+  // lógica: reutiliza el motor (HHHA.*) y los mismos formularios/ayudantes del
+  // modo avanzado (formNuevoEvento, formMP, formPendiente, formRegistrarGestion,
+  // delegarPend, exportar*, importarMaestro, excelExport, mpMesTable, ...).
+  function sFechaLarga(d) { try { return new Date(d + 'T00:00:00').toLocaleDateString('es-CL', { weekday: 'long', day: 'numeric', month: 'long' }); } catch (e) { return d; } }
+  function sStat(tone, n, label, sub, onclick) {
+    return h('div', { class: 's-stat ' + (tone || ''), tabindex: onclick ? '0' : null, role: onclick ? 'button' : null, onclick,
+      onkeydown: onclick ? (e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onclick(); } }) : null },
+      h('div', { class: 's-stat-n' }, n), h('div', { class: 's-stat-l' }, label), sub ? h('div', { class: 's-stat-s' }, sub) : null);
+  }
+  function sSection(title, sub, ...kids) {
+    return h('section', { class: 's-sec' }, h('div', { class: 's-sec-hd' }, h('h2', {}, title), sub ? h('span', { class: 's-sec-sub' }, sub) : null), ...kids.filter(Boolean));
+  }
+
+  // ---- HOY: panel calmo del día (resumen + registrar + pendientes + caídos + MP)
+  SVIEWS.inicio = function () {
+    const S = H.getState();
+    const hoy = H.hoyLocal();
+    const root = h('div', { class: 's-home' });
+
+    const hh = new Date().getHours();
+    const saludo = hh < 12 ? 'Buenos días' : hh < 20 ? 'Buenas tardes' : 'Buenas noches';
+    root.appendChild(h('div', { class: 's-hi' }, h('h1', {}, saludo), h('span', { class: 's-hi-date' }, sFechaLarga(hoy))));
+
+    const noop = S.equipos.filter(e => e.estado === 'no_operativo');
+    const st = S.equipos.filter(e => e.estado === 'en_servicio_tecnico');
+    const pendAct = S.pendientes.filter(p => !p.anulado && p.estado !== 'cerrado');
+    const vencidos = pendAct.filter(p => p.fechaComp && p.fechaComp < hoy);
+    const recordHoy = pendAct.filter(p => p.proxRecord && p.proxRecord <= hoy);
+    const mpProg = S.equipos.filter(e => e.estado !== 'baja' && H.mpProgramadaEnMes(e, MESES[MONTH]));
+    const mpEjec = mpProg.filter(e => H.mpDelMesEjecutada(e, YEAR, MONTH));
+    const mpPend = mpProg.filter(e => H.mpEstadoMes(e, YEAR, MONTH) === 'pendiente');
+    const pct = mpProg.length ? Math.round(mpEjec.length / mpProg.length * 100) : 0;
+
+    root.appendChild(h('div', { class: 's-stats' },
+      sStat(noop.length ? 'bad' : 'ok', noop.length, 'Equipos no operativos', 'fuera de servicio', () => go('equipos', { estado: 'no_operativo' })),
+      sStat(st.length ? 'warn' : 'ok', st.length, 'En servicio técnico', 'fuera del hospital', () => go('equipos', { estado: 'en_servicio_tecnico' })),
+      sStat(vencidos.length ? 'bad' : (pendAct.length ? 'warn' : 'ok'), pendAct.length, 'Pendientes activos', (vencidos.length ? vencidos.length + ' vencidos' : 'al día') + (recordHoy.length ? ' · ' + recordHoy.length + ' p/hoy' : ''), () => go('pendientes')),
+      sStat(pct >= 100 ? 'ok' : pct >= 50 ? 'warn' : 'bad', pct + '%', 'MP de ' + MES_ESP(MONTH), mpEjec.length + '/' + mpProg.length + ' hechas', () => go('reportes'))));
+
+    const keyMes = `${YEAR}-${String(MONTH + 1).padStart(2, '0')}`;
+    const asig = (S.asignacionesMP || {})[keyMes] || {};
+    const sinAsignar = mpProg.filter(e => !asig[e.inv]);
+    if (sinAsignar.length) root.appendChild(h('div', { class: 's-nudge', onclick: () => go('asignaciones') },
+      h('div', { style: { flex: 1, minWidth: 0 } }, h('b', {}, 'Asignación de MP · ' + MES_ESP(MONTH)), h('div', { class: 's-nudge-sub' }, `${sinAsignar.length} equipo(s) con MP programada sin responsable.`)),
+      h('button', { class: 'btn primary', onclick: e => { e.stopPropagation(); go('asignaciones'); } }, 'Asignar')));
+
+    // Registrar
+    const primarios = ['Mantención preventiva', 'Solicitud de trabajo', 'Envío a servicio técnico', 'Recepción'];
+    const otros = ['Visita técnica', 'Orden de Compra', 'Reparación'];
+    const regBtn = (label, primary) => h('button', { class: 's-reg' + (primary ? ' primary' : ''), onclick: () => formNuevoEvento({ tipo: label }) }, svg(ic.plus, primary ? 18 : 15), h('span', {}, label));
+    root.appendChild(sSection('Registrar', 'anota una gestión en un clic',
+      h('div', { class: 's-reg-grid' }, ...primarios.map(l => regBtn(l, true))),
+      h('div', { class: 's-reg-grid sec' }, ...otros.map(l => regBtn(l, false)),
+        h('button', { class: 's-reg', onclick: () => importarMaestro(() => scheduleRefresh()) }, svg(ic.up, 15), h('span', {}, 'Cargar archivo maestro')))));
+
+    // Para hoy (pendientes priorizados)
+    const prio = p => {
+      const venc = p.fechaComp && p.fechaComp < hoy;
+      const dOver = venc ? H.diasEntreFechas(p.fechaComp, hoy) : 0;
+      if (venc) return { score: 2000 + dOver, razon: `Vencido ${dOver} d`, cls: 'bad' };
+      if (p.fechaComp === hoy) return { score: 1900, razon: 'Vence hoy', cls: 'bad' };
+      if (p.proxRecord && p.proxRecord <= hoy) return { score: 1800, razon: 'Recordatorio hoy', cls: 'warn' };
+      if (p.estado === 'en_proceso') return { score: 1000, razon: 'En proceso', cls: 'warn' };
+      const dH = p.fechaComp && p.fechaComp > hoy ? H.diasEntreFechas(hoy, p.fechaComp) : null;
+      if (dH != null && dH <= 7) return { score: 800 - dH, razon: `Vence en ${dH} d`, cls: 'warn' };
+      return { score: p.ejecutor ? 200 : 150, razon: p.ejecutor ? 'Por iniciar' : 'Sin asignar', cls: '' };
+    };
+    const miDia = pendAct.map(p => ({ p, ...prio(p) })).sort((a, b) => b.score - a.score);
+    const urgentes = miDia.filter(x => x.cls === 'bad').length;
+    const pCard = ({ p, razon, cls }) => {
+      const nxt = p.estado === 'no_iniciado' ? ['en_proceso', 'Iniciar'] : ['cerrado', 'Resolver'];
+      return h('div', { class: 's-task ' + cls, onclick: () => formPendiente(p) },
+        h('div', { class: 's-task-main' },
+          h('div', { class: 's-task-top' }, h('span', { class: 'pill ' + (cls === 'bad' ? 'noop' : cls === 'warn' ? 'st' : 'baja') }, razon), h('b', {}, TIPO_PENDIENTE[p.tipo] || p.tipo), p.inv ? h('span', { class: 'mono s-task-inv' }, p.inv) : null),
+          p.desc ? h('div', { class: 's-task-desc' }, p.desc) : null,
+          h('div', { class: 's-task-meta' }, [p.equipo, p.ejecutor || 'sin asignar'].filter(Boolean).join(' · '))),
+        h('div', { class: 's-task-acts', onclick: e => e.stopPropagation() },
+          h('button', { class: 'btn sm', title: 'Delegar a un ejecutor', onclick: ev => delegarPend(p, ev.currentTarget) }, 'Delegar'),
+          h('button', { class: 'btn sm primary', onclick: () => { H.cambiarEstadoPend(p, nxt[0]); toast('Pendiente: ' + nxt[1].toLowerCase() + 'do', 'success'); } }, nxt[1])));
+    };
+    root.appendChild(sSection('Para hoy', (urgentes ? `${urgentes} urgente(s) · ` : '') + `${pendAct.length} pendiente(s)`,
+      h('div', { class: 's-sec-acts' }, h('button', { class: 'btn sm', onclick: () => go('pendientes') }, 'Ver todos'), h('button', { class: 'btn sm primary', onclick: () => formNuevoPendiente({}) }, svg(ic.plus, 14), 'Nuevo')),
+      miDia.length ? h('div', { class: 's-tasks' }, ...miDia.slice(0, 8).map(pCard),
+        miDia.length > 8 ? h('div', { class: 's-more-row' }, h('span', { class: 'link', onclick: () => go('pendientes') }, `Ver los ${miDia.length - 8} pendientes restantes →`)) : null)
+        : h('div', { class: 's-empty' }, '✓ Sin pendientes activos — ¡día libre!')));
+
+    // Equipos caídos
+    const caidos = S.equipos.filter(e => e.estado === 'no_operativo' || e.estado === 'en_servicio_tecnico')
+      .map(e => { const g = H.ultimaGestion(e.inv); return { e, dias: H.diasEnEstado(e), g, sinG: g ? H.diasEntreFechas(g.fecha, hoy) : null }; }).sort((a, b) => b.dias - a.dias);
+    const cRow = ({ e, dias, g, sinG }) => h('div', { class: 's-fall', onclick: () => go('equipo', { inv: e.inv }) },
+      h('div', { class: 's-task-main' },
+        h('div', { class: 's-task-top' }, estadoPill(e.estado), h('span', { class: 'mono s-task-inv' }, e.inv), h('b', {}, e.equipo || '—')),
+        h('div', { class: 's-task-meta' }, `${e.servicio || '—'} · ${dias} día(s) en estado` + (g ? ` · última gestión hace ${sinG} d` : ' · sin gestiones'))),
+      h('div', { onclick: ev => ev.stopPropagation() }, h('button', { class: 'btn sm', title: 'Registrar gestión y recordatorio', onclick: () => formRegistrarGestion(e) }, 'Registrar gestión')));
+    if (caidos.length) root.appendChild(sSection('Equipos caídos', `${noop.length} no operativos · ${st.length} en servicio técnico`,
+      h('div', { class: 's-sec-acts' }, h('button', { class: 'btn sm', onclick: () => go('equipos', { alerta30: 1 }) }, 'Ver +30 días')),
+      h('div', { class: 's-falls' }, ...caidos.slice(0, 6).map(cRow),
+        caidos.length > 6 ? h('div', { class: 's-more-row' }, h('span', { class: 'link', onclick: () => go('equipos', { estado: 'no_operativo' }) }, `Ver los ${caidos.length - 6} restantes →`)) : null)));
+
+    // MP del mes
+    if (mpProg.length) root.appendChild(sSection(`MP de ${MES_ESP(MONTH)}`, `${pct}% cumplido`,
+      h('div', { class: 's-progress' }, h('i', { style: { width: pct + '%', background: pct >= 100 ? 'var(--op)' : pct >= 50 ? 'var(--st)' : 'var(--noop)' } })),
+      h('div', { class: 's-mp-legend' }, h('span', {}, '✔ ' + mpEjec.length + ' hechas'), h('span', {}, '◷ ' + mpPend.length + ' pendientes')),
+      mpPend.length ? h('div', { class: 's-tbl-wrap' }, mpMesTable(mpPend.slice(0, 6))) : h('div', { class: 's-empty' }, '✓ Todas las MP del mes registradas'),
+      mpPend.length > 6 ? h('div', { class: 's-more-row' }, h('span', { class: 'link', onclick: () => go('asignaciones') }, `Ver MP del mes (${mpPend.length}) →`)) : null));
+
+    return root;
+  };
+
+  // ---- EQUIPOS (lista simple buscable) ------------------------------------
+  SVIEWS.equipos = function () {
+    const S = H.getState();
+    let f = { q: params.q || '', estado: params.estado || 'todos', servicio: params.servicio || '' };
+    const servicios = [...new Set(S.equipos.map(e => e.servicio).filter(Boolean))].sort();
+    const listWrap = h('div', { class: 's-eqlist' });
+    const note = h('span', { class: 's-count' });
+    function data() {
+      let list = S.equipos.slice();
+      if (f.estado !== 'todos') list = list.filter(e => e.estado === f.estado);
+      if (f.servicio) list = list.filter(e => e.servicio === f.servicio);
+      if (params.alerta30) list = list.filter(e => ['no_operativo', 'en_servicio_tecnico'].includes(e.estado) && H.diasEnEstado(e) > 30);
+      if (params.mpAtras) list = list.filter(e => e.estado !== 'baja' && [...Array(MONTH).keys()].some(m => H.mpProgramadaEnMes(e, MESES[m]) && H.mpEstadoMes(e, YEAR, m) === 'pendiente'));
+      if (params.sinProg) list = list.filter(e => H.sinProgramacionMP(e));
+      if (f.q) { const q = norm(f.q); list = list.filter(e => norm(`${e.inv} ${e.equipo} ${e.serie} ${e.marca} ${e.modelo} ${e.servicio}`).includes(q)); }
+      return list.sort((a, b) => String(a.inv).localeCompare(String(b.inv), 'es', { numeric: true }));
+    }
+    function render() {
+      const list = data();
+      note.textContent = `${list.length} equipo${list.length !== 1 ? 's' : ''}`;
+      mount(listWrap, list.length ? h('div', {}, ...list.slice(0, 400).map(e => {
+        const nP = H.pendientesDe(e.inv).filter(p => p.estado !== 'cerrado').length;
+        return h('div', { class: 's-eqrow', onclick: () => go('equipo', { inv: e.inv }) },
+          h('div', { class: 's-task-main' },
+            h('div', { class: 's-task-top' }, h('span', { class: 'mono s-task-inv' }, e.inv), h('b', {}, e.equipo || '—'), estadoPill(e.estado)),
+            h('div', { class: 's-task-meta' }, [e.servicio, e.marca, e.modelo].filter(Boolean).join(' · ') || '—')),
+          h('div', { class: 's-eqrow-side' }, mpMesBadge(e), nP ? h('span', { class: 'pill st', title: nP + ' pendiente(s)' }, nP + ' pend.') : null));
+      }), list.length > 400 ? h('div', { class: 's-more-row' }, `Mostrando 400 de ${list.length} · acota con la búsqueda o filtros`) : null) : h('div', { class: 's-empty' }, 'Sin equipos que coincidan'));
+    }
+    const seg = h('div', { class: 'seg' }, ...[['todos', 'Todos'], ['operativo', 'Operativos'], ['no_operativo', 'No oper.'], ['en_servicio_tecnico', 'Serv. téc.'], ['baja', 'Baja']].map(([v, l]) =>
+      h('button', { class: f.estado === v ? 'on' : '', onclick: e => { f.estado = v; [...seg.children].forEach(b => b.classList.remove('on')); e.target.classList.add('on'); render(); } }, l)));
+    const chips = []; if (params.alerta30) chips.push('Más de 30 días caído'); if (params.mpAtras) chips.push('MP atrasadas'); if (params.sinProg) chips.push('Sin programación MP');
+    render();
+    return h('div', { class: 's-page' },
+      h('div', { class: 's-toolbar' },
+        h('input', { class: 's-search-input', type: 'search', placeholder: 'Buscar equipo, N° inv., serie, marca…', value: f.q, oninput: e => { f.q = e.target.value; render(); } }),
+        seg,
+        selectEl([['', 'Todo servicio'], ...servicios.map(s => [s, s])], f.servicio, { onchange: e => { f.servicio = e.target.value; render(); } }),
+        chips.length ? h('span', { class: 'chip', style: { color: 'var(--noop)' } }, h('b', {}, chips.join(' · ')), h('span', { class: 'x', onclick: () => go('equipos', {}) }, ' ×')) : null,
+        h('div', { class: 'tb-spacer' }),
+        h('button', { class: 'btn sm', onclick: () => exportarEquipos(data()) }, svg(ic.dl, 14), 'Exportar'), note),
+      listWrap);
+  };
+
+  // ---- PENDIENTES (lista simple) ------------------------------------------
+  SVIEWS.pendientes = function () {
+    const S = H.getState();
+    let f = { estado: params.estado || 'activos', q: '', ejec: params.ejec || '', vencidos: !!params.vencidos, tipo: params.tipo || '' };
+    const listWrap = h('div', {});
+    const note = h('span', { class: 's-count' });
+    function data() {
+      let list = S.pendientes.filter(p => !p.anulado);
+      if (f.estado === 'activos') list = list.filter(p => p.estado !== 'cerrado');
+      else if (f.estado !== 'todos') list = list.filter(p => p.estado === f.estado);
+      if (f.vencidos) list = list.filter(p => p.fechaComp && p.fechaComp < H.hoyLocal() && p.estado !== 'cerrado');
+      if (f.tipo) list = list.filter(p => p.tipo === f.tipo);
+      if (f.ejec === '__none') list = list.filter(p => !p.ejecutor);
+      else if (f.ejec) list = list.filter(p => p.ejecutor === f.ejec);
+      if (f.q) { const q = norm(f.q); list = list.filter(p => norm(`${p.inv} ${p.equipo} ${p.desc} ${p.ejecutor}`).includes(q)); }
+      return list.sort((a, b) => (a.fechaComp || '9999').localeCompare(b.fechaComp || '9999'));
+    }
+    function render() {
+      const list = data();
+      note.textContent = `${list.length} pendiente${list.length !== 1 ? 's' : ''}`;
+      mount(listWrap, list.length ? h('div', { class: 's-plist' }, ...list.slice(0, 300).map(pendienteCard)) : h('div', { class: 's-empty' }, 'Sin pendientes que coincidan'));
+    }
+    const seg = h('div', { class: 'seg' }, ...[['activos', 'Activos'], ['no_iniciado', 'No iniciado'], ['en_proceso', 'En proceso'], ['cerrado', 'Resueltos'], ['todos', 'Todos']].map(([v, l]) =>
+      h('button', { class: f.estado === v ? 'on' : '', onclick: e => { f.estado = v; [...seg.children].forEach(b => b.classList.remove('on')); e.target.classList.add('on'); render(); } }, l)));
+    render();
+    return h('div', { class: 's-page' },
+      h('div', { class: 's-toolbar' },
+        h('input', { class: 's-search-input', type: 'search', placeholder: 'Buscar pendiente…', oninput: e => { f.q = e.target.value; render(); } }),
+        seg,
+        selectEl([['', 'Todo responsable'], ['__none', 'Sin asignar'], ...EJECUTORES.map(x => [x, x])], f.ejec, { onchange: e => { f.ejec = e.target.value; render(); } }),
+        h('label', { class: 'checkbox' }, h('input', { type: 'checkbox', checked: f.vencidos ? true : false, onchange: e => { f.vencidos = e.target.checked; render(); } }), 'Sólo vencidos'),
+        h('div', { class: 'tb-spacer' }),
+        h('button', { class: 'btn sm', onclick: () => exportarPendientes(data()) }, svg(ic.dl, 14), 'Exportar'),
+        h('button', { class: 'btn sm primary', onclick: () => formNuevoPendiente({}) }, svg(ic.plus, 14), 'Nuevo'), note),
+      listWrap);
+  };
+
+  // ---- REPORTES (lanzador a las vistas detalladas del modo avanzado) ------
+  SVIEWS.reportes = function () {
+    const tile = (icon, title, sub, onclick) => h('div', { class: 's-tile', tabindex: '0', role: 'button', onclick,
+      onkeydown: e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onclick(); } } },
+      h('span', { class: 's-tile-ico' }, svg(icon, 22)), h('div', { style: { minWidth: 0 } }, h('div', { class: 's-tile-t' }, title), h('div', { class: 's-tile-s' }, sub)));
+    return h('div', { class: 's-page' }, sSection('Reportes y vistas detalladas', 'todo el detalle, a un clic',
+      h('div', { class: 's-tiles' },
+        tile(ic.cumplimiento, 'Cumplimiento de MP', 'Por mes, servicio o responsable + tendencia', () => go('cumplimiento')),
+        tile(ic.asignaciones, 'MP del mes (detalle)', 'Programadas, responsables y registro', () => go('asignaciones')),
+        tile(ic.eventos, 'Bitácora de eventos', 'Historial completo, filtros y anulación', () => go('eventos')),
+        tile(ic.tablero, 'Tablero (kanban)', 'Por estado, pendientes y correctivos', () => go('tablero')),
+        tile(ic.ciclos, 'Ciclos correctivos', 'Reparaciones abiertas, cerradas y anuladas', () => go('ciclos')),
+        tile(ic.inicio, 'Panel de control', 'Vista densa con todas las alertas', () => go('panel')),
+        tile(ic.dl, 'Exportar a Excel', 'Cuaderno de operaciones (offline)', () => excelExport()),
+        tile(ic.config, 'Configuración', 'Google Sheets, maestro, contactos, respaldo', () => go('configuracion')))));
+  };
+
+  // ---- chrome del MODO SIMPLE (barra superior con navegación etiquetada) ---
+  const S_NAV = [['inicio', 'Hoy'], ['equipos', 'Equipos'], ['pendientes', 'Pendientes'], ['reportes', 'Reportes']];
+  const sNavItems = {};
+  function simpleMasMenu(anchor) {
+    popover(anchor, [
+      ['Tablero (kanban)', () => go('tablero')],
+      ['Bitácora / eventos', () => go('eventos')],
+      ['Ciclos correctivos', () => go('ciclos')],
+      ['MP del mes (detalle)', () => go('asignaciones')],
+      ['Cumplimiento', () => go('cumplimiento')],
+      ['Panel de control (denso)', () => go('panel')],
+      ['Exportar a Excel', () => excelExport()],
+      ['Configuración', () => go('configuracion')],
+      ['Cambiar a vista avanzada', () => setUIMode('avanzada')]
+    ]);
+  }
+  function buildSimpleTopbar() {
+    const nav = h('nav', { class: 's-nav' }, ...S_NAV.map(([id, label]) => {
+      const it = h('button', { class: 's-nav-item', onclick: () => go(id) }, h('span', {}, label), h('span', { class: 's-badge', style: { display: 'none' } }));
+      sNavItems[id] = it; return it;
+    }));
+    return h('header', { class: 's-top' },
+      h('div', { class: 's-brand', title: 'Inicio', onclick: () => go('inicio') }, h('span', { class: 'mark' }, 'S'), h('span', { class: 's-brand-name' }, 'SIGEM')),
+      nav,
+      h('div', { class: 'tb-spacer' }),
+      h('button', { class: 's-search', title: 'Buscar equipo o acción (⌘K)', onclick: () => openCmdk() }, svg(ic.search, 15), h('span', { class: 's-search-lbl' }, 'Buscar…'), h('span', { class: 'kbd s-hide' }, '⌘K')),
+      h('button', { class: 'btn icon ghost', id: 'btn-theme', title: 'Tema', onclick: () => applyTheme(document.documentElement.getAttribute('data-theme') === 'dark' ? 'light' : 'dark') }),
+      h('button', { class: 'btn icon ghost', title: 'Configuración', onclick: () => go('configuracion') }, svg(ic.config, 16)),
+      h('button', { class: 'btn sm ghost', title: 'Más vistas y opciones', onclick: ev => simpleMasMenu(ev.currentTarget) }, svg(ic.menu, 16), h('span', { class: 's-hide' }, 'Más')));
+  }
+  function buildAdvancedTopbar() {
+    return h('header', { class: 'topbar' },
+      h('div', { class: 'brand', title: 'Inicio', style: { cursor: 'pointer' }, onclick: () => go('inicio') }, h('span', { class: 'mark' }, 'H'), h('span', { class: 'brand-name s-hide' }, 'HHHA')),
+      h('div', { class: 'tb-spacer' }),
+      h('div', { class: 'search-pill big', onclick: () => openCmdk() }, svg(ic.search, 16), h('span', { class: 'muted' }, 'Buscar equipo o acción…'), h('span', { class: 'kbd s-hide' }, '⌘K')),
+      h('div', { class: 'tb-spacer' }),
+      h('button', { class: 'btn icon ghost', title: 'Más vistas', onclick: ev => masMenu(ev.currentTarget) }, svg(ic.menu, 18)),
+      h('button', { class: 'btn icon ghost', id: 'btn-theme', title: 'Tema', onclick: () => applyTheme(document.documentElement.getAttribute('data-theme') === 'dark' ? 'light' : 'dark') }),
+      h('button', { class: 'btn icon ghost', title: 'Configuración', onclick: () => go('configuracion') }, svg(ic.config, 16)),
+      h('span', { class: 'u-avatar', title: 'Cristian · ' + APP_VERSION }, 'C'),
+      h('span', { id: 'tb-title', style: { display: 'none' } }));
+  }
+  const S_ACTIVE = { inicio: 'inicio', equipos: 'equipos', equipo: 'equipos', pendientes: 'pendientes', reportes: 'reportes', cumplimiento: 'reportes', asignaciones: 'reportes', eventos: 'reportes', ciclos: 'reportes', tablero: 'reportes', panel: 'reportes' };
+  function syncSimpleNav() { const a = S_ACTIVE[view]; for (const id in sNavItems) sNavItems[id].classList.toggle('active', id === a); }
+  function refreshSimpleChrome() {
+    const S = H.getState();
+    const act = S.pendientes.filter(p => !p.anulado && p.estado !== 'cerrado');
+    const nP = act.length, venc = act.filter(p => p.fechaComp && p.fechaComp < H.hoyLocal()).length;
+    const it = sNavItems.pendientes, b = it && it.querySelector('.s-badge');
+    if (b) { if (nP) { b.textContent = nP; b.style.display = ''; it.classList.toggle('alarm', venc > 0); } else { b.style.display = 'none'; it.classList.remove('alarm'); } }
+  }
+
   // ============================ chrome (rail/topbar) ========================
   const railNav = h('nav', { class: 'topnav' });
   const navItems = {};
@@ -2469,11 +2742,16 @@
       ['MP del mes', () => go('asignaciones')],
       ['Cumplimiento', () => go('cumplimiento')],
       ['Exportar Excel', () => excelExport()],
-      ['Configuración', () => go('configuracion')]
+      ['Configuración', () => go('configuracion')],
+      ['Cambiar a vista simple', () => setUIMode('simple')]
     ]);
   }
-  function syncNav() { for (const id in navItems) navItems[id].classList.toggle('active', id === view || (view === 'equipo' && id === 'equipos') || (view === 'ciclos' && id === 'eventos') || (view === 'asignaciones' && id === 'cumplimiento')); }
+  function syncNav() {
+    if (UIMODE === 'simple') return syncSimpleNav();
+    for (const id in navItems) navItems[id].classList.toggle('active', id === view || (view === 'equipo' && id === 'equipos') || (view === 'ciclos' && id === 'eventos') || (view === 'asignaciones' && id === 'cumplimiento'));
+  }
   function refreshChrome() {
+    if (UIMODE === 'simple') return refreshSimpleChrome();
     const S = H.getState();
     const counts = {
       pendientes: S.pendientes.filter(p => !p.anulado && p.estado !== 'cerrado').length,
@@ -2488,10 +2766,10 @@
   }
 
   function renderView() {
-    const v = (VIEWS[view] || VIEWS.inicio);
+    const v = (UIMODE === 'simple' && SVIEWS[view]) ? SVIEWS[view] : (VIEWS[view] || (UIMODE === 'simple' ? SVIEWS.inicio : VIEWS.inicio));
     const node = v();
     mount($('#view'), node);
-    const titles = { inicio: 'Inicio', panel: 'Panel de control', equipos: 'Equipos', tablero: 'Tablero por estado', equipo: 'Ficha de equipo', pendientes: 'Pendientes', ciclos: 'Ciclos correctivos', eventos: 'Bitácora de eventos', asignaciones: 'MP del mes · detalle', cumplimiento: 'Cumplimiento por servicio', configuracion: 'Configuración' };
+    const titles = { inicio: 'Inicio', panel: 'Panel de control', equipos: 'Equipos', tablero: 'Tablero por estado', equipo: 'Ficha de equipo', pendientes: 'Pendientes', reportes: 'Reportes', ciclos: 'Ciclos correctivos', eventos: 'Bitácora de eventos', asignaciones: 'MP del mes · detalle', cumplimiento: 'Cumplimiento por servicio', configuracion: 'Configuración' };
     const t = titles[view] || 'Gestión Equipos Críticos HHHA';
     const tt = $('#tb-title'); if (tt) tt.textContent = t;
     document.title = 'Gestión Equipos Críticos HHHA' + (view === 'inicio' ? '' : ' · ' + t);
@@ -2524,17 +2802,9 @@
     H.setSeed(window.SEED || {});
     H.bootstrapDatos();
 
+    document.documentElement.setAttribute('data-ui', UIMODE);
     const app = h('div', { class: 'app' },
-      h('header', { class: 'topbar' },
-        h('div', { class: 'brand', title: 'Inicio', style: { cursor: 'pointer' }, onclick: () => go('inicio') }, h('span', { class: 'mark' }, 'H'), h('span', { class: 'brand-name s-hide' }, 'HHHA')),
-        h('div', { class: 'tb-spacer' }),
-        h('div', { class: 'search-pill big', onclick: () => openCmdk() }, svg(ic.search, 16), h('span', { class: 'muted' }, 'Buscar equipo o acción…'), h('span', { class: 'kbd s-hide' }, '⌘K')),
-        h('div', { class: 'tb-spacer' }),
-        h('button', { class: 'btn icon ghost', title: 'Más vistas', onclick: ev => masMenu(ev.currentTarget) }, svg(ic.menu, 18)),
-        h('button', { class: 'btn icon ghost', id: 'btn-theme', title: 'Tema', onclick: () => applyTheme(document.documentElement.getAttribute('data-theme') === 'dark' ? 'light' : 'dark') }),
-        h('button', { class: 'btn icon ghost', title: 'Configuración', onclick: () => go('configuracion') }, svg(ic.config, 16)),
-        h('span', { class: 'u-avatar', title: 'Cristian · ' + APP_VERSION }, 'C'),
-        h('span', { id: 'tb-title', style: { display: 'none' } })),
+      UIMODE === 'simple' ? buildSimpleTopbar() : buildAdvancedTopbar(),
       h('main', { class: 'view', id: 'view' }));
     mount(document.getElementById('root'), app);
 

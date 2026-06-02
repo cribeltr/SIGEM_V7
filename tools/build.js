@@ -24,6 +24,7 @@ const ROOT = path.resolve(__dirname, '..');
 const read = p => fs.readFileSync(path.join(ROOT, p), 'utf8');
 
 const css  = read('ui/styles.css');
+const simple = read('ui/simple.css');   // estilos del MODO SIMPLE (scopeados en [data-ui="simple"])
 const lz   = read('ui/vendor/lz-string.min.js');
 const seed = read('src/seed-data.js');
 const core = read('src/hhha-core.js');
@@ -37,6 +38,7 @@ function guard(name, code, tag) {
   }
 }
 guard('styles.css', css, 'style');
+guard('simple.css', simple, 'style');
 [['lz-string', lz], ['seed-data', seed], ['hhha-core', core], ['xlsx', xlsx], ['app', app]]
   .forEach(([n, c]) => guard(n, c, 'script'));
 
@@ -56,6 +58,9 @@ const html = `<!DOCTYPE html>
 ========================================================================== -->
 <style>
 ${css}
+</style>
+<style>
+${simple}
 </style>
 <script>try{document.documentElement.setAttribute('data-theme',localStorage.getItem('sigem_theme')||'light')}catch(e){}</script>
 </head>
